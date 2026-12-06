@@ -164,11 +164,31 @@ static int validateAndMap(private_handle_t *handle, uint64_t reserved_region_siz
   return 0;
 }
 
+static uint32_t normalizeLegacyDataspace(Dataspace dataspace) {
+  switch (static_cast<uint32_t>(dataspace)) {
+    case 0x101:  // HAL_DATASPACE_JFIF
+      return static_cast<uint32_t>(Dataspace::JFIF);
+    case 0x102:  // HAL_DATASPACE_BT601_625
+      return static_cast<uint32_t>(Dataspace::BT601_625);
+    case 0x103:  // HAL_DATASPACE_BT601_525
+      return static_cast<uint32_t>(Dataspace::BT601_525);
+    case 0x104:  // HAL_DATASPACE_BT709
+      return static_cast<uint32_t>(Dataspace::BT709);
+    case 0x200:  // HAL_DATASPACE_SRGB_LINEAR
+      return static_cast<uint32_t>(Dataspace::SRGB_LINEAR);
+    case 0x201:  // HAL_DATASPACE_SRGB
+      return static_cast<uint32_t>(Dataspace::SRGB);
+    default:
+      return static_cast<uint32_t>(dataspace);
+  }
+}
+
 static Error dataspaceToColorMetadata(Dataspace dataspace, ColorMetaData *color_metadata) {
   ColorMetaData out;
-  uint32_t primaries = (uint32_t)dataspace & (uint32_t)Dataspace::STANDARD_MASK;
-  uint32_t transfer = (uint32_t)dataspace & (uint32_t)Dataspace::TRANSFER_MASK;
-  uint32_t range = (uint32_t)dataspace & (uint32_t)Dataspace::RANGE_MASK;
+  uint32_t normalized = normalizeLegacyDataspace(dataspace);
+  uint32_t primaries = normalized & (uint32_t)Dataspace::STANDARD_MASK;
+  uint32_t transfer = normalized & (uint32_t)Dataspace::TRANSFER_MASK;
+  uint32_t range = normalized & (uint32_t)Dataspace::RANGE_MASK;
 
   switch (primaries) {
     case (uint32_t)Dataspace::STANDARD_BT709:
@@ -1630,7 +1650,14 @@ Error BufferManager::SetMetadata(private_handle_t *handle, int64_t metadatatype_
       if (android::gralloc4::decodeDataspace(in, &dataspace)) {
         return Error::UNSUPPORTED;
       }
-      dataspaceToColorMetadata(dataspace, &metadata->color);
+      // Avoid marking DATASPACE as set when unknown/unsupported dataspace is passed
+      if (dataspaceToColorMetadata(dataspace, &metadata->color) != Error::NONE) {
+#ifdef METADATA_V2
+        metadata->isStandardMetadataSet[GET_STANDARD_METADATA_STATUS_INDEX(metadatatype_value)] =
+            false;
+#endif
+        return Error::NONE;
+      }
       break;
     case (int64_t)StandardMetadataType::BLEND_MODE:
       BlendMode mode;

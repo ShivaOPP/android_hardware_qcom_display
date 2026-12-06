@@ -33,6 +33,8 @@
 
 #include <drm/drm_fourcc.h>
 
+#include <QtiGrallocPriv.h>
+#include <aidl/android/hardware/graphics/common/StandardMetadataType.h>
 #include <cutils/properties.h>
 #include <algorithm>
 
@@ -1019,26 +1021,41 @@ int GetCustomDimensions(private_handle_t *hnd, int *stride, int *height) {
   return 0;
 }
 
+static void ColorMetadataToCsc(const ColorMetaData &color_metadata, int *color_space) {
+  switch (color_metadata.colorPrimaries) {
+    case ColorPrimaries_BT709_5:
+      *color_space = ((color_metadata.range) ? HAL_CSC_ITU_R_709_FR : HAL_CSC_ITU_R_709);
+      break;
+    case ColorPrimaries_BT601_6_525:
+    case ColorPrimaries_BT601_6_625:
+      *color_space = ((color_metadata.range) ? HAL_CSC_ITU_R_601_FR : HAL_CSC_ITU_R_601);
+      break;
+    case ColorPrimaries_BT2020:
+      *color_space = (color_metadata.range) ? HAL_CSC_ITU_R_2020_FR : HAL_CSC_ITU_R_2020;
+      break;
+    default:
+      ALOGW("Unknown Color primary = %d", color_metadata.colorPrimaries);
+      break;
+  }
+}
+
 void GetColorSpaceFromMetadata(private_handle_t *hnd, int *color_space) {
   ColorMetaData color_metadata;
   if (getMetaData(hnd, GET_COLOR_METADATA, &color_metadata) == 0) {
-    switch (color_metadata.colorPrimaries) {
-      case ColorPrimaries_BT709_5:
-        *color_space = ((color_metadata.range) ? HAL_CSC_ITU_R_709_FR : HAL_CSC_ITU_R_709);
-        break;
-      case ColorPrimaries_BT601_6_525:
-      case ColorPrimaries_BT601_6_625:
-        *color_space = ((color_metadata.range) ? HAL_CSC_ITU_R_601_FR : HAL_CSC_ITU_R_601);
-        break;
-      case ColorPrimaries_BT2020:
-        *color_space = (color_metadata.range) ? HAL_CSC_ITU_R_2020_FR : HAL_CSC_ITU_R_2020;
-        break;
-      default:
-        ALOGW("Unknown Color primary = %d", color_metadata.colorPrimaries);
-        break;
-    }
+    ColorMetadataToCsc(color_metadata, color_space);
   } else if (getMetaData(hnd, GET_COLOR_SPACE, color_space) != 0) {
     *color_space = 0;
+#ifdef METADATA_V2
+    // Fall back to standard Gralloc4 DATASPACE metadata when QTI_COLOR_METADATA is unset
+    if (hnd->base_metadata != 0) {
+      auto metadata = reinterpret_cast<MetaData_t *>(hnd->base_metadata);
+      auto idx = GET_STANDARD_METADATA_STATUS_INDEX(
+          static_cast<int64_t>(aidl::android::hardware::graphics::common::StandardMetadataType::DATASPACE));
+      if (idx < METADATA_SET_SIZE && metadata->isStandardMetadataSet[idx]) {
+        ColorMetadataToCsc(metadata->color, color_space);
+      }
+    }
+#endif
   }
 }
 
